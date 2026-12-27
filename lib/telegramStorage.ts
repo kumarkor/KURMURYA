@@ -5,7 +5,7 @@ export interface TgChunkRef {
   file_id: string;
   message_id: number;
   size: number;
-  bot_index: number; // Tracks which bot uploaded this chunk (Telegram file_ids are bot-specific)
+  bot_index: number;
 }
 
 export interface ProjectStorageConfig {
@@ -95,7 +95,11 @@ export async function uploadBufferToTelegram(
 
   const form = new FormData();
   form.append("chat_id", chatId);
-  form.append("document", new Blob([buffer], { type: "application/octet-stream" }), fileName);
+  form.append(
+    "document",
+    new Blob([buffer as unknown as BlobPart], { type: "application/octet-stream" }),
+    fileName
+  );
 
   const res = await tgFetchWithRetry(url, { method: "POST", body: form });
   const data = (await res.json()) as {
@@ -139,7 +143,6 @@ export async function getFreshFilePath(token: string, tgFileId: string): Promise
     throw new Error(`Telegram getFile failed: ${data.description || "file_path missing"}`);
   }
 
-  // Telegram file_path expires after ~1 hour; cache safely for 25 minutes
   filePathCache.set(cacheKey, {
     path: data.result.file_path,
     expiresAt: Date.now() + 25 * 60 * 1000,
@@ -198,7 +201,7 @@ export async function deleteTelegramChunks(
         1
       );
     } catch {
-      // Telegram restricts deleting messages older than 48h for some channels; ignore gracefully
+      // Ignore delete failures on older Telegram messages
     }
   }
 }
