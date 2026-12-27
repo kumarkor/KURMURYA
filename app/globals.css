@@ -1,0 +1,62 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background-color: #070512;
+  color: #f1f5f9;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-image:
+    radial-gradient(circle at 15% 10%, rgba(0, 229, 255, 0.12), transparent 35%),
+    radial-gradient(circle at 85% 15%, rgba(255, 36, 166, 0.12), transparent 38%),
+    linear-gradient(rgba(62, 46, 120, 0.14) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(62, 46, 120, 0.14) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 42px 42px, 42px 42px;
+  min-height: 100vh;
+}
+
+.neon-card {
+  background: rgba(19, 13, 43, 0.85);
+  backdrop-filter: blur(14px);
+  border: 1px solid #3e2e78;
+}
+
+.neon-btn-cyan {
+  background: linear-gradient(135deg, #00e5ff 0%, #0095ff 100%);
+  color: #070512;
+  font-weight: 700;
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.35);
+}
+.neon-btn-cyan:hover {
+  filter: brightness(1.1);
+  box-shadow: 0 0 28px rgba(0, 229, 255, 0.55);
+}
+
+.neon-btn-pink {
+  background: linear-gradient(135deg, #ff24a6 0%, #9b24ff 100%);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 0 20px rgba(255, 36, 166, 0.35);
+}
+.neon-btn-pink:hover {
+  filter: brightness(1.1);
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #070512;
+}
+::-webkit-scrollbar-thumb {
+  background: #3e2e78;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #00e5ff;
+}
