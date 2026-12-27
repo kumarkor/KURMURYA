@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kurmurya Cloud — Firebase-Style DB & Unlimited Telegram Storage</title>
+  <title>KURMURYA STOREGE — Realtime JSON DB &amp; Unlimited Cloud Vault</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     body {
@@ -11,16 +11,16 @@
       color: #f1f5f9;
       font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background-image:
-        radial-gradient(circle at 15% 10%, rgba(0, 229, 255, 0.14), transparent 36%),
-        radial-gradient(circle at 85% 15%, rgba(255, 36, 166, 0.14), transparent 38%),
-        linear-gradient(rgba(62, 46, 120, 0.16) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(62, 46, 120, 0.16) 1px, transparent 1px);
-      background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+        radial-gradient(circle at 12% 8%, rgba(0, 229, 255, 0.16), transparent 36%),
+        radial-gradient(circle at 88% 12%, rgba(255, 36, 166, 0.16), transparent 38%),
+        linear-gradient(rgba(62, 46, 120, 0.15) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(62, 46, 120, 0.15) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 38px 38px, 38px 38px;
       min-height: 100vh;
     }
     .neon-card {
       background: rgba(19, 13, 43, 0.88);
-      backdrop-filter: blur(14px);
+      backdrop-filter: blur(16px);
       border: 1px solid #3E2E78;
     }
     .btn-cyan {
@@ -29,15 +29,27 @@
       font-weight: 800;
       box-shadow: 0 0 22px rgba(0, 229, 255, 0.35);
     }
-    .btn-cyan:hover { filter: brightness(1.1); }
+    .btn-cyan:hover { filter: brightness(1.08); }
     .btn-pink {
       background: linear-gradient(135deg, #FF24A6 0%, #9B24FF 100%);
       color: #ffffff;
       font-weight: 800;
       box-shadow: 0 0 22px rgba(255, 36, 166, 0.35);
     }
-    .btn-pink:hover { filter: brightness(1.1); }
-    .glow-cyan { box-shadow: 0 0 24px rgba(0, 229, 255, 0.22); }
+    .btn-pink:hover { filter: brightness(1.08); }
+    .btn-google {
+      background: #ffffff;
+      color: #0f172a;
+      font-weight: 700;
+      box-shadow: 0 4px 20px rgba(255, 255, 255, 0.18);
+    }
+    .btn-google:hover { background: #f1f5f9; }
+    .glow-cyan { box-shadow: 0 0 26px rgba(0, 229, 255, 0.22); }
+    .glow-pink { box-shadow: 0 0 26px rgba(255, 36, 166, 0.22); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #070512; }
+    ::-webkit-scrollbar-thumb { background: #3E2E78; border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: #00E5FF; }
   </style>
 </head>
 <body class="antialiased selection:bg-[#00E5FF] selection:text-[#070512]">
@@ -45,12 +57,15 @@
   <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-5 py-3 rounded-xl bg-[#130D2B] border border-[#00E5FF] text-[#00E5FF] glow-cyan text-sm font-bold"></div>
 
   <script>
-    const CHUNK_SIZE = 4 * 1024 * 1024; // 4 MB chunks
+    const CHUNK_SIZE = 3670016; // 3.5 MB smart chunks for unlimited high-speed uploads
     const ORIGIN = window.location.origin;
 
     const state = {
       loading: true,
       user: null,
+      maintenance: false,
+      globalNotice: "",
+      googleEnabled: true,
       view: "landing", // landing | auth | dashboard | project | admin
       authMode: "login",
       authErr: "",
@@ -70,19 +85,19 @@
       uploadProgress: null,
       previewFile: null,
       showFullKey: false,
-      byoMode: "shared",
-      byoChat: "",
-      byoStatus: "",
       logs: [],
+      adminTab: "users", // users | projects | logs
+      adminSearch: "",
       adminData: null
     };
 
-    function esc(str) {
-      return String(str ?? "")
+    function esc(v) {
+      return String(v ?? "")
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
     }
 
     function fmtBytes(b) {
@@ -92,12 +107,17 @@
       return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + " " + u[i];
     }
 
+    function fmtDate(ts) {
+      if (!ts) return "-";
+      return new Date(Number(ts)).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+    }
+
     function notify(msg) {
       const el = document.getElementById("toast");
       el.textContent = msg;
       el.classList.remove("hidden");
-      clearTimeout(window.__t);
-      window.__t = setTimeout(() => el.classList.add("hidden"), 3000);
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
     }
 
     function copyText(txt) {
@@ -110,8 +130,19 @@
     }
 
     async function init() {
+      const params = new URLSearchParams(window.location.search);
+      const oauthErr = params.get("auth_error");
+      if (oauthErr) {
+        state.authErr = oauthErr;
+        state.view = "auth";
+        window.history.replaceState({}, "", "/");
+      }
+
       try {
         const data = await api("auth/me");
+        state.maintenance = Boolean(data.maintenance);
+        state.globalNotice = data.global_notice || "";
+        state.googleEnabled = data.google_enabled !== false;
         if (data.user) {
           state.user = data.user;
           state.view = "dashboard";
@@ -153,29 +184,33 @@
 
     async function loadLogs() {
       if (!state.activeProj) return;
-      const data = await api(`projects/${state.activeProj.id}/logs`);
+      const data = await api("projects/" + state.activeProj.id + "/logs");
       if (data.ok) state.logs = data.logs || [];
       render();
     }
 
     async function loadAdmin() {
       const data = await api("admin/overview");
-      if (data.ok) state.adminData = data;
+      if (data.ok) {
+        state.adminData = data;
+        state.maintenance = Boolean(data.maintenance);
+        state.globalNotice = data.global_notice || "";
+      }
       render();
     }
 
     function getSdkCode(lang, proj) {
       const key = proj.api_key;
       if (lang === "android") {
-        return `// Pure Android Java (Zero Gradle Dependencies - Build Studio / Sketchware Ready)
+        return `// KURMURYA STOREGE — Pure Android Java (Zero Gradle Dependencies)
 import java.io.*;
 import java.net.*;
 
-public class KurmuryaCloud {
+public class KurmuryaStorege {
     private static final String BASE_URL = "${ORIGIN}";
     private static final String API_KEY  = "${key}";
 
-    // 1. SAVE JSON DATA (Firebase-Style PUT)
+    // 1. SAVE JSON DATA (Realtime Store PUT)
     public static String saveData(String path, String jsonBody) throws Exception {
         URL url = new URL(BASE_URL + "/api/v1/db/" + path);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -198,7 +233,7 @@ public class KurmuryaCloud {
         return readStream(conn);
     }
 
-    // 3. UPLOAD FILE TO TELEGRAM CLOUD (<= 4 MB)
+    // 3. UPLOAD FILE TO KURMURYA VAULT (Direct <= 3.5 MB)
     public static String uploadFile(File file) throws Exception {
         String boundary = "===Kurmurya" + System.currentTimeMillis() + "===";
         URL url = new URL(BASE_URL + "/api/v1/upload");
@@ -233,24 +268,24 @@ public class KurmuryaCloud {
 }`;
       }
       if (lang === "js") {
-        return `// JavaScript / Web App Integration
+        return `// KURMURYA STOREGE — Web / JavaScript Integration
 const BASE_URL = "${ORIGIN}";
 const API_KEY  = "${key}";
 
-// 1. Save JSON (Firebase-Style)
+// 1. Save JSON Node
 await fetch(BASE_URL + "/api/v1/db/users/u1", {
   method: "PUT",
   headers: { "Content-Type": "application/json", "x-api-key": API_KEY },
-  body: JSON.stringify({ name: "Kunal", coins: 500 })
+  body: JSON.stringify({ name: "Kunal", coins: 500, vip: true })
 });
 
-// 2. Read JSON
-const data = await fetch(BASE_URL + "/api/v1/db/users/u1", {
+// 2. Read JSON Node
+const res = await fetch(BASE_URL + "/api/v1/db/users/u1", {
   headers: { "x-api-key": API_KEY }
 }).then(r => r.json());
 
-// 3. Upload File to TeleCloud
-async function uploadFile(file) {
+// 3. Upload File to Kurmurya Vault
+async function uploadToVault(file) {
   const fd = new FormData();
   fd.append("file", file);
   return fetch(BASE_URL + "/api/v1/upload", {
@@ -260,37 +295,46 @@ async function uploadFile(file) {
   }).then(r => r.json());
 }`;
       }
-      return `# Save JSON
+      return `# 1. Save JSON to KURMURYA STOREGE
 curl -X PUT "${ORIGIN}/api/v1/db/users/u1" \\
   -H "x-api-key: ${key}" \\
   -H "Content-Type: application/json" \\
   -d '{"name":"Kunal","coins":500}'
 
-# Read JSON
+# 2. Read JSON
 curl "${ORIGIN}/api/v1/db/users/u1" -H "x-api-key: ${key}"
 
-# Upload File
-curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jpg"`;
+# 3. Upload File to Vault
+curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jpg"
+
+# 4. Project Quota & Stats
+curl "${ORIGIN}/api/v1/stats" -H "x-api-key: ${key}"`;
     }
 
-    // --- ACTIONS ---
+    // ==================== ACTIONS ====================
     window.go = async (view, extra) => {
       state.view = view;
       if (extra) state.authMode = extra;
-      state.authErr = "";
+      if (view !== "auth") state.authErr = "";
       if (view === "dashboard") await loadProjects();
       if (view === "admin") await loadAdmin();
       render();
     };
 
+    window.loginWithGoogle = () => {
+      window.location.href = "/api/auth/google";
+    };
+
     window.submitAuth = async (e) => {
       e.preventDefault();
       state.authErr = "";
-      const form = e.target;
+      const f = e.target;
       const body = {
-        name: form.name ? form.name.value : "",
-        email: form.email.value,
-        password: form.password.value
+        name: f.name ? f.name.value : "",
+        email: f.email.value,
+        password: f.password.value,
+        birthday: f.birthday ? f.birthday.value : "",
+        gender: f.gender ? f.gender.value : ""
       };
       const data = await api(state.authMode === "signup" ? "auth/signup" : "auth/login", {
         method: "POST",
@@ -298,7 +342,7 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
         body: JSON.stringify(body)
       });
       if (!data.ok) {
-        state.authErr = data.error || "Auth failed";
+        state.authErr = data.error || "Authentication failed";
         render();
       } else {
         state.user = data.user;
@@ -341,8 +385,7 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
       if (!state.activeProj) return;
       state.view = "project";
       state.tab = "database";
-      state.byoMode = state.activeProj.storage_mode === "custom" ? "custom" : "shared";
-      state.byoChat = state.activeProj.custom_tg_chat || "";
+      state.showFullKey = false;
       render();
       await loadDatabase();
     };
@@ -379,19 +422,21 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
 
     window.editDbNode = (idx) => {
       const n = state.dbNodes[idx];
+      if (!n) return;
       state.dbPath = n.path;
       state.dbJson = JSON.stringify(n.value, null, 2);
       render();
     };
 
-    window.delDbNode = async (path) => {
-      if (!confirm("Delete /" + path + "?")) return;
-      const data = await api("v1/db/" + path, {
+    window.delDbNode = async (idx) => {
+      const n = state.dbNodes[idx];
+      if (!n || !confirm("Delete /" + n.path + "?")) return;
+      const data = await api("v1/db/" + n.path, {
         method: "DELETE",
         headers: { "x-api-key": state.activeProj.api_key }
       });
       if (data.ok) {
-        notify("Deleted /" + path);
+        notify("Deleted /" + n.path);
         await loadProjects();
         await loadDatabase();
       }
@@ -418,7 +463,7 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
           notify("Uploaded " + file.name);
         } else {
           const totalParts = Math.ceil(file.size / CHUNK_SIZE);
-          state.uploadProgress = { name: file.name, pct: 2, loaded: 0, total: file.size, speed: "Init..." };
+          state.uploadProgress = { name: file.name, pct: 2, loaded: 0, total: file.size, speed: "Initializing..." };
           render();
 
           const initData = await api("v1/upload/init", {
@@ -448,7 +493,7 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
               headers: { "x-api-key": state.activeProj.api_key },
               body: fd
             });
-            if (!cData.ok) throw new Error(cData.error || "Chunk failed");
+            if (!cData.ok) throw new Error(cData.error || "Upload interrupted");
             sent += end - start;
             const sec = Math.max(0.1, (Date.now() - startTime) / 1000);
             state.uploadProgress = {
@@ -467,33 +512,46 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
             body: JSON.stringify({ upload_id: initData.upload_id })
           });
           if (!comp.ok) throw new Error(comp.error || "Finalize failed");
-          notify(`Uploaded (${totalParts} chunks)!`);
+          notify("Uploaded " + file.name + " successfully!");
         }
         await loadProjects();
         await loadFiles();
       } catch (err) {
-        notify(err.message || "Upload error");
+        notify(err.message || "Upload failed");
       } finally {
         state.uploadProgress = null;
         render();
       }
     };
 
-    window.toggleFilePub = async (id, curPub) => {
-      const data = await api("v1/file/" + id, {
+    window.copyFileUrl = (idx) => {
+      const f = state.files[idx];
+      if (f) copyText(f.url);
+    };
+
+    window.openPreview = (idx) => {
+      const f = state.files[idx];
+      if (f) { state.previewFile = f; render(); }
+    };
+
+    window.toggleFilePub = async (idx) => {
+      const f = state.files[idx];
+      if (!f) return;
+      const data = await api("v1/file/" + f.id, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", "x-api-key": state.activeProj.api_key },
-        body: JSON.stringify({ is_public: !curPub })
+        body: JSON.stringify({ is_public: !f.is_public })
       });
       if (data.ok) {
-        notify(curPub ? "File Locked (Private)" : "File Public");
+        notify(f.is_public ? "File Locked (Private)" : "File Set to Public");
         await loadFiles();
       }
     };
 
-    window.delFile = async (id, name) => {
-      if (!confirm("Delete " + name + " permanently?")) return;
-      const data = await api("v1/file/" + id, {
+    window.delFile = async (idx) => {
+      const f = state.files[idx];
+      if (!f || !confirm("Delete " + f.file_name + " permanently?")) return;
+      const data = await api("v1/file/" + f.id, {
         method: "DELETE",
         headers: { "x-api-key": state.activeProj.api_key }
       });
@@ -505,18 +563,18 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
     };
 
     window.regenKey = async () => {
-      if (!confirm("Generate new API key? Old key stops working.")) return;
-      const data = await api(`projects/${state.activeProj.id}/regen-key`, { method: "POST" });
+      if (!confirm("Generate a new API key? Your old key will stop working immediately.")) return;
+      const data = await api("projects/" + state.activeProj.id + "/regen-key", { method: "POST" });
       if (data.ok) {
         await loadProjects();
-        notify("New API Key generated!");
+        notify("New API Key Generated!");
         render();
       }
     };
 
     window.toggleDbPublic = async () => {
-      const next = state.activeProj.db_public_read ? false : true;
-      const data = await api(`projects/${state.activeProj.id}`, {
+      const next = !state.activeProj.db_public_read;
+      const data = await api("projects/" + state.activeProj.id, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ db_public_read: next })
@@ -528,49 +586,32 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
       }
     };
 
-    window.testByoTg = async () => {
-      const token = document.getElementById("byoTokInp")?.value || "";
-      const chat = document.getElementById("byoChatInp")?.value || "";
-      state.byoStatus = "Testing connection...";
-      render();
-      const data = await api(`projects/${state.activeProj.id}/test-tg`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, chat_id: chat })
-      });
-      state.byoStatus = data.ok ? `Connected: @${data.botUsername} -> ${data.chatTitle}` : `Error: ${data.error}`;
-      render();
-    };
-
-    window.saveStorageSettings = async () => {
-      const token = document.getElementById("byoTokInp")?.value || "";
-      const chat = document.getElementById("byoChatInp")?.value || "";
-      const data = await api(`projects/${state.activeProj.id}`, {
+    window.renameProject = async () => {
+      const n = prompt("Enter new project name:", state.activeProj.name);
+      if (!n || !n.trim()) return;
+      const data = await api("projects/" + state.activeProj.id, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          storage_mode: state.byoMode,
-          custom_tg_token: token || undefined,
-          custom_tg_chat: chat || undefined
-        })
+        body: JSON.stringify({ name: n.trim() })
       });
       if (data.ok) {
         await loadProjects();
-        notify("Storage settings saved!");
+        notify("Project Renamed!");
         render();
       }
     };
 
     window.delProject = async () => {
-      if (!confirm("Delete entire project permanently?")) return;
-      await api(`projects/${state.activeProj.id}`, { method: "DELETE" });
+      if (!confirm("Permanently delete this entire project, database, and file links?")) return;
+      await api("projects/" + state.activeProj.id, { method: "DELETE" });
       state.activeProj = null;
       state.view = "dashboard";
       await loadProjects();
-      notify("Project deleted.");
+      notify("Project Deleted.");
       render();
     };
 
+    // ==================== SUPER ADMIN ACTIONS ====================
     window.toggleMaintenance = async () => {
       const next = !state.adminData.maintenance;
       await api("admin/maintenance", {
@@ -582,64 +623,119 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
       notify("Maintenance Mode: " + (next ? "ON" : "OFF"));
     };
 
-    window.banUser = async (id, curBanned) => {
-      await api("admin/user-status", {
+    window.saveGlobalNotice = async (e) => {
+      e.preventDefault();
+      const notice = e.target.notice.value;
+      await api("admin/notice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dev_id: id, is_banned: !curBanned })
+        body: JSON.stringify({ notice })
       });
       await loadAdmin();
-      notify("User status updated");
+      notify(notice.trim() ? "Global Notice Published!" : "Global Notice Cleared!");
     };
 
-    window.setProjQuota = async (id) => {
-      const gb = prompt("New Storage Limit in GB:", "10");
-      if (!gb) return;
+    window.updateUserPlan = async (devId, plan) => {
+      const applyAll = confirm("Apply " + plan.toUpperCase() + " quota to all existing projects of this user too?");
+      await api("admin/user-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dev_id: devId, plan, apply_unlimited_projects: applyAll })
+      });
+      await loadAdmin();
+      notify("User upgraded to " + plan.toUpperCase() + "!");
+    };
+
+    window.banUser = async (devId, curBanned) => {
+      await api("admin/user-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dev_id: devId, is_banned: !curBanned })
+      });
+      await loadAdmin();
+      notify(curBanned ? "User Unbanned" : "User Banned");
+    };
+
+    window.setProjUnlimited = async (projId) => {
       await api("admin/project-update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project_id: id, limit_gb: Number(gb) })
+        body: JSON.stringify({ project_id: projId, is_unlimited: true })
       });
       await loadAdmin();
-      notify("Quota updated!");
+      notify("Project set to UNLIMITED Storage!");
     };
 
-    window.toggleProjActive = async (id, curActive) => {
+    window.setProjLimit = async (projId) => {
+      const gb = prompt("Set Limited Storage Quota in GB (e.g. 1, 5, 10, 50):", "5");
+      if (!gb || isNaN(Number(gb)) || Number(gb) <= 0) return;
       await api("admin/project-update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project_id: id, is_active: !curActive })
+        body: JSON.stringify({ project_id: projId, is_unlimited: false, limit_gb: Number(gb) })
       });
       await loadAdmin();
+      notify("Storage limit set to " + gb + " GB!");
     };
 
-    // --- RENDER ---
+    window.toggleProjActive = async (projId, curActive) => {
+      await api("admin/project-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project_id: projId, is_active: !curActive })
+      });
+      await loadAdmin();
+      notify(curActive ? "Project Suspended" : "Project Activated");
+    };
+
+    // ==================== RENDER ====================
     function render() {
       const root = document.getElementById("app");
       if (state.loading) {
-        root.innerHTML = `<div class="min-h-screen flex items-center justify-center"><div class="text-center space-y-3"><div class="w-12 h-12 rounded-full border-2 border-[#00E5FF] border-t-transparent animate-spin mx-auto"></div><p class="text-xs tracking-widest uppercase text-[#00E5FF]">Loading Kurmurya Cloud...</p></div></div>`;
+        root.innerHTML = `<div class="min-h-screen flex items-center justify-center"><div class="text-center space-y-3"><div class="w-12 h-12 rounded-full border-2 border-[#00E5FF] border-t-transparent animate-spin mx-auto"></div><p class="text-xs tracking-widest uppercase text-[#00E5FF] font-bold">Loading KURMURYA STOREGE...</p></div></div>`;
         return;
       }
 
+      const noticeBanner = state.globalNotice ? `
+        <div class="bg-gradient-to-r from-[#00E5FF]/20 via-[#FF24A6]/20 to-[#00E5FF]/20 border-b border-[#00E5FF]/40 px-4 py-2 text-center text-xs font-bold text-cyan-200">
+          ${esc(state.globalNotice)}
+        </div>` : "";
+
+      const maintBanner = state.maintenance ? `
+        <div class="bg-red-600/30 border-b border-red-500/60 px-4 py-1.5 text-center text-xs font-bold text-red-200">
+          MAINTENANCE MODE ACTIVE — Public API is currently paused for normal users.
+        </div>` : "";
+
+      const avatarHtml = state.user?.avatar_url
+        ? `<img src="${esc(state.user.avatar_url)}" class="w-8 h-8 rounded-full border border-[#00E5FF] object-cover"/>`
+        : `<div class="w-8 h-8 rounded-full bg-[#130D2B] border border-[#00E5FF] flex items-center justify-center text-xs font-black text-[#00E5FF]">${esc((state.user?.name || "U")[0].toUpperCase())}</div>`;
+
       const header = `
+      ${noticeBanner}${maintBanner}
       <header class="sticky top-0 z-40 border-b border-[#3E2E78]/80 bg-[#070512]/90 backdrop-blur-md">
-        <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+        <div class="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-2">
           <button onclick="go(state.user ? 'dashboard' : 'landing')" class="flex items-center gap-2.5 text-left">
             <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00E5FF] to-[#FF24A6] flex items-center justify-center font-black text-[#070512] text-lg glow-cyan">K</div>
             <div>
-              <div class="font-extrabold text-white text-base leading-none">KURMURYA <span class="text-[#00E5FF]">CLOUD</span></div>
-              <div class="text-[10px] text-[#FF24A6] tracking-widest uppercase font-bold">Firebase DB + TeleCloud</div>
+              <div class="font-black text-white text-sm sm:text-base leading-none tracking-tight">KURMURYA <span class="text-[#00E5FF]">STOREGE</span></div>
+              <div class="text-[10px] text-[#FF24A6] tracking-widest uppercase font-bold">Cloud DB &amp; Vault Engine</div>
             </div>
           </button>
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2">
             ${state.user ? `
-              ${state.user.is_admin ? `<button onclick="go('admin')" class="px-3 py-1.5 rounded-lg text-xs font-bold border ${state.view === 'admin' ? 'bg-[#FF24A6] text-white border-[#FF24A6]' : 'border-[#FF24A6] text-[#FF24A6]'}">Admin Panel</button>` : ""}
+              ${state.user.is_admin ? `<button onclick="go('admin')" class="px-3 py-1.5 rounded-lg text-xs font-bold border ${state.view === 'admin' ? 'bg-[#FF24A6] text-white border-[#FF24A6] glow-pink' : 'border-[#FF24A6] text-[#FF24A6]'}">Admin Panel</button>` : ""}
               <button onclick="go('dashboard')" class="hidden sm:inline-block px-3 py-1.5 rounded-lg text-xs font-bold border border-[#3E2E78] hover:border-[#00E5FF]">Console</button>
-              <span class="hidden md:inline text-xs text-slate-400">${esc(state.user.name)}</span>
+              <div class="hidden md:flex items-center gap-2 pl-1">
+                ${avatarHtml}
+                <div class="text-left leading-tight">
+                  <div class="text-xs font-bold text-white">${esc(state.user.name)}</div>
+                  <div class="text-[10px] text-[#00E5FF] uppercase font-bold">${esc(state.user.plan)} Plan</div>
+                </div>
+              </div>
               <button onclick="doLogout()" class="px-3 py-1.5 rounded-lg text-xs font-bold border border-[#3E2E78] text-slate-300 hover:border-[#FF24A6] hover:text-[#FF24A6]">Logout</button>
             ` : `
-              <button onclick="go('auth','login')" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-bold border border-[#3E2E78] hover:border-[#00E5FF]">Login</button>
-              <button onclick="go('auth','signup')" class="px-4 py-2 rounded-lg text-xs sm:text-sm btn-cyan">Start Free</button>
+              <button onclick="go('auth','login')" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold border border-[#3E2E78] hover:border-[#00E5FF]">Login</button>
+              <button onclick="go('auth','signup')" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm btn-cyan">Start Free</button>
             `}
           </div>
         </div>
@@ -647,78 +743,139 @@ curl -X POST "${ORIGIN}/api/v1/upload" -H "x-api-key: ${key}" -F "file=@photo.jp
 
       let main = "";
 
+      // ==================== 1. LANDING ====================
       if (state.view === "landing") {
         main = `
         <main class="max-w-6xl mx-auto px-4 py-14 space-y-14">
           <section class="text-center space-y-6 max-w-3xl mx-auto">
             <div class="inline-block px-4 py-1.5 rounded-full bg-[#130D2B] border border-[#00E5FF]/50 text-[#00E5FF] text-xs font-bold tracking-wider uppercase">
-              Turso SQLite + Unlimited Telegram Channel Storage
+              High-Speed Realtime JSON Store + Kurmurya Cloud Vault
             </div>
             <h1 class="text-4xl sm:text-6xl font-black text-white leading-tight">
-              Your Own <span class="text-transparent bg-clip-text bg-gradient-to-r from-[#00E5FF] to-[#FF24A6]">Firebase-Style</span> Database &amp; Cloud Storage
+              Next-Gen <span class="text-transparent bg-clip-text bg-gradient-to-r from-[#00E5FF] to-[#FF24A6]">KURMURYA STOREGE</span> for Android &amp; Web Apps
             </h1>
             <p class="text-slate-300 text-sm sm:text-lg leading-relaxed">
-              Sign up, create projects, get a live <code class="text-[#00E5FF]">km_live_</code> API key, and save JSON data + unlimited files (APK, MP4, JPG, ZIP) from your Android Java (Build Studio / Sketchware) or Web apps.
+              Sign in with Google, create your project, grab a secure <code class="text-[#00E5FF]">km_live_</code> API Key, and store Realtime JSON data + massive media files (MP4, JPG, APK, ZIP) directly through encrypted cloud streams.
             </p>
-            <div class="flex flex-wrap justify-center gap-4 pt-2">
-              <button onclick="go('auth','signup')" class="px-7 py-3.5 rounded-xl text-sm btn-cyan">Create Free Account</button>
-              <button onclick="go('auth','login')" class="px-7 py-3.5 rounded-xl text-sm btn-pink">Open Developer Console</button>
+            <div class="flex flex-wrap justify-center gap-3 pt-2">
+              <button onclick="loginWithGoogle()" class="px-6 py-3.5 rounded-xl text-sm btn-google flex items-center gap-2.5">
+                <svg class="w-4 h-4" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/><path fill="#FBBC05" d="M5.3 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.6 7.4C.6 9.3 0 11.4 0 13.5s.6 4.2 1.6 6.1l3.7-2.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.8C3.5 21.4 7.4 24 12 24z"/></svg>
+                Continue with Google
+              </button>
+              <button onclick="go('auth','signup')" class="px-6 py-3.5 rounded-xl text-sm btn-cyan">Email Sign Up</button>
             </div>
           </section>
 
           <section class="grid md:grid-cols-3 gap-5">
             <div class="neon-card rounded-2xl p-6 space-y-2">
-              <div class="text-[#00E5FF] font-black text-lg">01. Firebase JSON DB</div>
-              <p class="text-sm text-slate-300">Nested JSON paths (/users/u1, /scores) backed by ultra-fast Turso SQLite with simple REST PUT, GET, PATCH, DELETE.</p>
+              <div class="text-[#00E5FF] font-black text-lg">01. Realtime JSON Store</div>
+              <p class="text-sm text-slate-300">Store structured paths (/users/u1, /leaderboard) with instant REST PUT, GET, PATCH, and DELETE endpoints.</p>
             </div>
             <div class="neon-card rounded-2xl p-6 space-y-2">
-              <div class="text-[#FF24A6] font-black text-lg">02. Unlimited TeleCloud</div>
-              <p class="text-sm text-slate-300">Auto 4 MB chunk splitting stores unlimited files inside private Telegram Channels. Streaming proxy hides your Bot Token 100%.</p>
+              <div class="text-[#FF24A6] font-black text-lg">02. Smart Vault Storage</div>
+              <p class="text-sm text-slate-300">Auto-chunked uploads handle large videos, APKs &amp; HD photos seamlessly with encrypted streaming URLs.</p>
             </div>
             <div class="neon-card rounded-2xl p-6 space-y-2">
-              <div class="text-purple-400 font-black text-lg">03. Android &amp; Web Ready</div>
-              <p class="text-sm text-slate-300">Zero-Gradle Pure Android Java HttpURLConnection, JavaScript fetch &amp; cURL code auto-filled with your API key.</p>
+              <div class="text-purple-400 font-black text-lg">03. Zero-SDK Integration</div>
+              <p class="text-sm text-slate-300">Auto-filled Pure Android Java, JavaScript fetch &amp; cURL code ready to paste straight into your app.</p>
             </div>
           </section>
 
           <section class="neon-card rounded-2xl p-5 border-[#00E5FF]/40">
-            <div class="text-xs font-bold uppercase tracking-widest text-[#00E5FF] mb-3">Live API Endpoints (${esc(ORIGIN)})</div>
+            <div class="text-xs font-bold uppercase tracking-widest text-[#00E5FF] mb-3">KURMURYA STOREGE API (${esc(ORIGIN)})</div>
             <pre class="text-xs sm:text-sm text-cyan-200 bg-[#070512] p-4 rounded-xl overflow-x-auto border border-[#3E2E78]">PUT  ${esc(ORIGIN)}/api/v1/db/users/kunal   [x-api-key: km_live_xxx]
 POST ${esc(ORIGIN)}/api/v1/upload           [x-api-key: km_live_xxx]
-GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre>
+GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Encrypted Vault Stream</pre>
           </section>
         </main>`;
       }
 
+      // ==================== 2. AUTH (GOOGLE + EMAIL) ====================
       if (state.view === "auth") {
         const isUp = state.authMode === "signup";
         main = `
-        <main class="flex items-center justify-center px-4 py-14">
-          <form onsubmit="submitAuth(event)" class="neon-card w-full max-w-md rounded-2xl p-7 space-y-5 glow-cyan">
+        <main class="flex items-center justify-center px-4 py-12">
+          <div class="neon-card w-full max-w-md rounded-2xl p-7 space-y-5 glow-cyan">
             <div class="text-center">
-              <h2 class="text-2xl font-black text-white">${isUp ? "Create Developer Account" : "Developer Login"}</h2>
-              <p class="text-xs text-slate-400 mt-1">Manage JSON Database, TeleCloud Storage &amp; API Keys</p>
+              <h2 class="text-2xl font-black text-white">${isUp ? "Create Account" : "Developer Login"}</h2>
+              <p class="text-xs text-slate-400 mt-1">Sign in to KURMURYA STOREGE Console</p>
             </div>
+
             ${state.authErr ? `<div class="p-3 rounded-xl bg-red-500/15 border border-red-500/50 text-red-300 text-xs">${esc(state.authErr)}</div>` : ""}
-            ${isUp ? `<div><label class="block text-xs text-slate-300 mb-1 font-bold">Full Name</label><input name="name" required placeholder="Kunal Kor" class="w-full px-3.5 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-sm"/></div>` : ""}
-            <div><label class="block text-xs text-slate-300 mb-1 font-bold">Email</label><input name="email" type="email" required placeholder="you@gmail.com" class="w-full px-3.5 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-sm"/></div>
-            <div><label class="block text-xs text-slate-300 mb-1 font-bold">Password</label><input name="password" type="password" required minlength="6" placeholder="Min 6 characters" class="w-full px-3.5 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-sm"/></div>
-            <button class="w-full py-3 rounded-xl text-sm btn-cyan">${isUp ? "Sign Up Free" : "Login"}</button>
+
+            <button type="button" onclick="loginWithGoogle()" class="w-full py-3 rounded-xl text-sm btn-google flex items-center justify-center gap-2.5">
+              <svg class="w-4 h-4" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/><path fill="#FBBC05" d="M5.3 14.8c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.6 7.4C.6 9.3 0 11.4 0 13.5s.6 4.2 1.6 6.1l3.7-2.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.8C3.5 21.4 7.4 24 12 24z"/></svg>
+              Continue with Google
+            </button>
+
+            <div class="flex items-center gap-3 text-[11px] text-slate-400">
+              <div class="flex-1 h-px bg-[#3E2E78]"></div>
+              <span>OR WITH GMAIL / PASSWORD</span>
+              <div class="flex-1 h-px bg-[#3E2E78]"></div>
+            </div>
+
+            <form onsubmit="submitAuth(event)" class="space-y-4">
+              ${isUp ? `
+                <div>
+                  <label class="block text-xs text-slate-300 mb-1 font-bold">Full Name</label>
+                  <input name="name" required placeholder="Your Name" class="w-full px-3.5 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-sm"/>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs text-slate-300 mb-1 font-bold">Birthday</label>
+                    <input name="birthday" type="date" class="w-full px-3 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-xs"/>
+                  </div>
+                  <div>
+                    <label class="block text-xs text-slate-300 mb-1 font-bold">Gender</label>
+                    <select name="gender" class="w-full px-3 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-xs">
+                      <option value="">Select</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                </div>` : ""}
+              <div>
+                <label class="block text-xs text-slate-300 mb-1 font-bold">Gmail / Email</label>
+                <input name="email" type="email" required placeholder="you@gmail.com" class="w-full px-3.5 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-sm"/>
+              </div>
+              <div>
+                <label class="block text-xs text-slate-300 mb-1 font-bold">Password</label>
+                <input name="password" type="password" required minlength="6" placeholder="Min 6 characters" class="w-full px-3.5 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-sm"/>
+              </div>
+              <button class="w-full py-3 rounded-xl text-sm btn-cyan">${isUp ? "Create Account" : "Sign In"}</button>
+            </form>
+
             <div class="text-center text-xs text-slate-400">
-              ${isUp ? "Already have an account?" : "New developer?"}
+              ${isUp ? "Already have an account?" : "New to KURMURYA STOREGE?"}
               <button type="button" onclick="go('auth','${isUp ? "login" : "signup"}')" class="text-[#00E5FF] font-bold ml-1 hover:underline">${isUp ? "Login" : "Sign Up"}</button>
             </div>
-          </form>
+          </div>
         </main>`;
       }
 
-      if (state.view === "dashboard") {
+      // ==================== 3. DEVELOPER DASHBOARD ====================
+      if (state.view === "dashboard" && state.user) {
+        const u = state.user;
         main = `
         <main class="max-w-6xl mx-auto px-4 py-8 space-y-6">
-          <div class="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h1 class="text-2xl font-black text-white">Your Cloud Projects</h1>
-              <p class="text-xs text-slate-400">Tap any project to open JSON Database, Telegram Storage &amp; SDK Code</p>
+          <!-- Profile Strip -->
+          <div class="neon-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+              ${u.avatar_url
+                ? `<img src="${esc(u.avatar_url)}" class="w-12 h-12 rounded-full border-2 border-[#00E5FF] object-cover"/>`
+                : `<div class="w-12 h-12 rounded-full bg-[#070512] border-2 border-[#00E5FF] flex items-center justify-center font-black text-[#00E5FF] text-lg">${esc((u.name || "U")[0].toUpperCase())}</div>`}
+              <div>
+                <div class="font-black text-white text-base flex items-center gap-2">
+                  ${esc(u.name)}
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${u.plan === 'unlimited' ? 'bg-[#FF24A6]/25 text-[#FF24A6] border border-[#FF24A6]' : 'bg-[#00E5FF]/15 text-[#00E5FF] border border-[#00E5FF]/40'}">${esc(u.plan)}</span>
+                </div>
+                <div class="text-xs text-slate-400">
+                  ${esc(u.email)}
+                  ${u.birthday ? ` • DOB: <span class="text-cyan-300">${esc(u.birthday)}</span>` : ""}
+                  ${u.gender ? ` • ${esc(u.gender)}` : ""}
+                </div>
+              </div>
             </div>
             <button onclick="state.showNewProj=!state.showNewProj;render()" class="px-4 py-2.5 rounded-xl text-sm btn-cyan">+ New Project</button>
           </div>
@@ -727,28 +884,31 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
           <form onsubmit="createProject(event)" class="neon-card p-5 rounded-2xl flex flex-wrap gap-3 items-end border-[#00E5FF]">
             <div class="flex-1 min-w-[200px]">
               <label class="block text-xs text-[#00E5FF] font-bold mb-1">Project Name</label>
-              <input name="pname" required placeholder="e.g. My Android Game DB" class="w-full px-3.5 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-sm"/>
+              <input name="pname" required placeholder="e.g. My Game Backend" class="w-full px-3.5 py-2.5 rounded-xl bg-[#070512] border border-[#3E2E78] focus:border-[#00E5FF] outline-none text-sm"/>
             </div>
-            <button class="px-5 py-2.5 rounded-xl text-sm btn-cyan">Create</button>
+            <button class="px-5 py-2.5 rounded-xl text-sm btn-cyan">Create Project</button>
           </form>` : ""}
 
           ${state.projects.length === 0 ? `
             <div class="neon-card rounded-2xl p-12 text-center space-y-2">
               <div class="text-lg font-bold text-white">No Projects Yet</div>
-              <p class="text-sm text-slate-400">Click "+ New Project" to generate your first API Key.</p>
+              <p class="text-sm text-slate-400">Tap "+ New Project" to generate your first API Key.</p>
             </div>
           ` : `
             <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
               ${state.projects.map((p) => {
-                const pct = Math.min(100, Math.round((p.used_bytes / p.storage_limit_bytes) * 100));
+                const pct = p.is_unlimited ? 100 : Math.min(100, Math.round((p.used_bytes / Math.max(1, p.storage_limit_bytes)) * 100));
                 return `
                 <div onclick="openProject('${esc(p.id)}')" class="neon-card rounded-2xl p-5 space-y-4 cursor-pointer hover:border-[#00E5FF] transition">
-                  <div class="flex justify-between items-start">
-                    <div>
-                      <h3 class="font-bold text-lg text-white">${esc(p.name)}</h3>
+                  <div class="flex justify-between items-start gap-2">
+                    <div class="min-w-0">
+                      <h3 class="font-bold text-lg text-white truncate">${esc(p.name)}</h3>
                       <div class="text-[11px] font-mono text-slate-400">${esc(p.id)}</div>
                     </div>
-                    <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${p.is_active ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-red-500/20 text-red-300'}">${p.is_active ? "Active" : "Suspended"}</span>
+                    <div class="flex flex-col items-end gap-1 shrink-0">
+                      <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${p.is_active ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-red-500/20 text-red-300'}">${p.is_active ? "Active" : "Suspended"}</span>
+                      ${p.is_unlimited ? `<span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-[#FF24A6]/20 text-[#FF24A6] border border-[#FF24A6]/50">UNLIMITED</span>` : ""}
+                    </div>
                   </div>
                   <div class="grid grid-cols-2 gap-2 text-xs">
                     <div class="bg-[#070512] p-2.5 rounded-xl border border-[#3E2E78]/60">
@@ -756,13 +916,16 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
                       <div class="font-bold text-[#00E5FF]">${p.db_keys_count} (${fmtBytes(p.db_used_bytes)})</div>
                     </div>
                     <div class="bg-[#070512] p-2.5 rounded-xl border border-[#3E2E78]/60">
-                      <div class="text-slate-400">Cloud Files</div>
+                      <div class="text-slate-400">Vault Files</div>
                       <div class="font-bold text-[#FF24A6]">${p.file_count} files</div>
                     </div>
                   </div>
                   <div class="space-y-1">
-                    <div class="flex justify-between text-[11px] text-slate-400"><span>${fmtBytes(p.used_bytes)}</span><span>${fmtBytes(p.storage_limit_bytes)}</span></div>
-                    <div class="h-2 rounded-full bg-[#070512] overflow-hidden"><div class="h-full bg-gradient-to-r from-[#00E5FF] to-[#FF24A6]" style="width:${Math.max(pct, 2)}%"></div></div>
+                    <div class="flex justify-between text-[11px] text-slate-400">
+                      <span>Used: ${fmtBytes(p.used_bytes)}</span>
+                      <span class="${p.is_unlimited ? 'text-[#FF24A6] font-bold' : ''}">${p.is_unlimited ? "UNLIMITED" : fmtBytes(p.storage_limit_bytes)}</span>
+                    </div>
+                    <div class="h-2 rounded-full bg-[#070512] overflow-hidden"><div class="h-full bg-gradient-to-r from-[#00E5FF] to-[#FF24A6]" style="width:${p.is_unlimited ? 100 : Math.max(pct, 2)}%"></div></div>
                   </div>
                 </div>`;
               }).join("")}
@@ -771,6 +934,7 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
         </main>`;
       }
 
+      // ==================== 4. PROJECT CONSOLE ====================
       if (state.view === "project" && state.activeProj) {
         const p = state.activeProj;
         let tabBody = "";
@@ -781,11 +945,11 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
             <form onsubmit="saveDbNode(event)" class="lg:col-span-5 neon-card rounded-2xl p-5 space-y-4">
               <h2 class="font-bold text-white">Write / Update JSON Node</h2>
               <div>
-                <label class="block text-xs text-slate-400 mb-1">Path (Firebase-style)</label>
+                <label class="block text-xs text-slate-400 mb-1">Node Path</label>
                 <input id="dbPathInp" value="${esc(state.dbPath)}" required class="w-full px-3 py-2 rounded-xl bg-[#070512] border border-[#3E2E78] font-mono text-sm outline-none"/>
               </div>
               <div>
-                <label class="block text-xs text-slate-400 mb-1">JSON Data</label>
+                <label class="block text-xs text-slate-400 mb-1">JSON Value</label>
                 <textarea id="dbJsonInp" rows="8" class="w-full px-3 py-2 rounded-xl bg-[#070512] border border-[#3E2E78] font-mono text-xs text-cyan-200 outline-none">${esc(state.dbJson)}</textarea>
               </div>
               <button class="w-full py-2.5 rounded-xl text-sm btn-cyan">Save to Database (PUT)</button>
@@ -796,7 +960,7 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
                 <h2 class="font-bold text-white">Live Data Explorer (${state.dbNodes.length} nodes)</h2>
                 <button onclick="loadDatabase()" class="px-3 py-1.5 rounded-lg text-xs border border-[#3E2E78] hover:border-[#00E5FF]">Refresh</button>
               </div>
-              ${state.dbNodes.length === 0 ? `<div class="py-12 text-center text-sm text-slate-400">No data yet. Save your first JSON node on the left!</div>` : `
+              ${state.dbNodes.length === 0 ? `<div class="py-12 text-center text-sm text-slate-400">Database is empty. Save your first JSON node on the left.</div>` : `
                 <div class="space-y-3 max-h-[460px] overflow-y-auto">
                   ${state.dbNodes.map((n, i) => `
                     <div class="bg-[#070512] border border-[#3E2E78] rounded-xl p-3.5 space-y-2">
@@ -804,7 +968,7 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
                         <span class="font-mono text-xs font-bold text-[#00E5FF]">/${esc(n.path)}</span>
                         <div class="flex gap-1.5">
                           <button onclick="editDbNode(${i})" class="px-2 py-1 rounded text-[11px] border border-[#3E2E78] hover:border-[#00E5FF]">Edit</button>
-                          <button onclick="delDbNode('${esc(n.path)}')" class="px-2 py-1 rounded text-[11px] bg-red-500/20 text-red-300">Delete</button>
+                          <button onclick="delDbNode(${i})" class="px-2 py-1 rounded text-[11px] bg-red-500/20 text-red-300">Delete</button>
                         </div>
                       </div>
                       <pre class="text-[11px] font-mono text-slate-300 overflow-x-auto">${esc(JSON.stringify(n.value, null, 2))}</pre>
@@ -820,7 +984,7 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
           <div class="space-y-5">
             <div class="neon-card rounded-2xl p-5 border-dashed border-2 border-[#00E5FF]/50 space-y-4">
               <div class="flex flex-wrap justify-between items-center gap-3">
-                <div class="font-bold text-sm text-white">Upload Any File (Auto 4 MB Chunk Engine)</div>
+                <div class="font-bold text-sm text-white">Upload to KURMURYA VAULT (Unlimited Size Support)</div>
                 <div class="flex items-center gap-2 text-xs">
                   <input value="${esc(state.uploadFolder)}" onchange="state.uploadFolder=this.value" class="w-24 px-2.5 py-1.5 rounded-lg bg-[#070512] border border-[#3E2E78] font-mono"/>
                   <button onclick="state.uploadPublic=!state.uploadPublic;render()" class="px-3 py-1.5 rounded-lg border font-bold ${state.uploadPublic ? 'border-emerald-500/50 text-emerald-300' : 'border-[#FF24A6] text-[#FF24A6]'}">${state.uploadPublic ? "Public URL" : "Private Key"}</button>
@@ -828,8 +992,8 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
               </div>
               <label class="block cursor-pointer rounded-xl bg-[#070512]/80 border border-[#3E2E78] p-7 text-center hover:border-[#00E5FF]">
                 <input type="file" class="hidden" onchange="handleUpload(this)" ${state.uploadProgress ? "disabled" : ""}/>
-                <div class="text-sm font-bold text-white">Tap to Select File (JPG, PNG, MP4, PDF, APK, ZIP)</div>
-                <div class="text-xs text-slate-400 mt-1">Large files (&gt; 4 MB) split automatically &amp; save in Telegram Private Channel</div>
+                <div class="text-sm font-bold text-white">Tap to Upload Photo, Video, APK, PDF or ZIP</div>
+                <div class="text-xs text-slate-400 mt-1">Encrypted multi-part cloud engine preserves 100% original quality</div>
               </label>
               ${state.uploadProgress ? `
                 <div class="bg-[#070512] p-4 rounded-xl border border-[#00E5FF] space-y-1.5">
@@ -842,27 +1006,27 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
             </div>
 
             <div class="flex flex-wrap gap-2 items-center justify-between">
-              <input value="${esc(state.fileSearch)}" oninput="state.fileSearch=this.value;loadFiles()" placeholder="Search files..." class="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl bg-[#130D2B] border border-[#3E2E78] text-sm outline-none"/>
+              <input value="${esc(state.fileSearch)}" oninput="state.fileSearch=this.value;loadFiles()" placeholder="Search vault files..." class="flex-1 min-w-[180px] px-3.5 py-2 rounded-xl bg-[#130D2B] border border-[#3E2E78] text-sm outline-none"/>
               <div class="flex gap-1.5">
                 ${["all", "image", "video", "docs"].map((t) => `<button onclick="state.fileFilter='${t}';loadFiles()" class="px-3 py-2 rounded-xl text-xs font-bold uppercase ${state.fileFilter === t ? 'bg-[#FF24A6] text-white' : 'neon-card text-slate-300'}">${t}</button>`).join("")}
               </div>
             </div>
 
-            ${state.files.length === 0 ? `<div class="neon-card rounded-2xl p-10 text-center text-sm text-slate-400">No files uploaded yet.</div>` : `
+            ${state.files.length === 0 ? `<div class="neon-card rounded-2xl p-10 text-center text-sm text-slate-400">No files in your vault yet.</div>` : `
               <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                ${state.files.map((f) => {
+                ${state.files.map((f, idx) => {
                   const isMedia = f.mime_type.startsWith("image/") || f.mime_type.startsWith("video/");
                   return `
                   <div class="neon-card rounded-2xl p-4 space-y-3">
                     <div>
                       <div class="text-sm font-bold text-white truncate">${esc(f.file_name)}</div>
-                      <div class="text-[11px] text-slate-400">${fmtBytes(f.file_size)} • ${esc(f.storage_mode)} • ${f.downloads_count} dl</div>
+                      <div class="text-[11px] text-slate-400">${fmtBytes(f.file_size)} • ${f.downloads_count} views/dl</div>
                     </div>
                     <div class="flex flex-wrap gap-1.5 pt-2 border-t border-[#3E2E78]/50 text-xs">
-                      <button onclick="copyText('${esc(f.url)}')" class="flex-1 py-1.5 rounded-lg bg-[#070512] border border-[#3E2E78] hover:border-[#00E5FF] font-bold">Copy URL</button>
-                      ${isMedia ? `<button onclick="state.previewFile=${esc(JSON.stringify(f))};render()" class="px-2.5 py-1.5 rounded-lg border border-[#00E5FF]/50 text-[#00E5FF] font-bold">View</button>` : ""}
-                      <button onclick="toggleFilePub('${esc(f.id)}',${f.is_public})" class="px-2.5 py-1.5 rounded-lg border border-[#3E2E78] font-bold ${f.is_public ? 'text-emerald-300' : 'text-[#FF24A6]'}">${f.is_public ? "Pub" : "Priv"}</button>
-                      <button onclick="delFile('${esc(f.id)}','${esc(f.file_name)}')" class="px-2.5 py-1.5 rounded-lg bg-red-500/20 text-red-300 font-bold">Del</button>
+                      <button onclick="copyFileUrl(${idx})" class="flex-1 py-1.5 rounded-lg bg-[#070512] border border-[#3E2E78] hover:border-[#00E5FF] font-bold">Copy URL</button>
+                      ${isMedia ? `<button onclick="openPreview(${idx})" class="px-2.5 py-1.5 rounded-lg border border-[#00E5FF]/50 text-[#00E5FF] font-bold">View</button>` : ""}
+                      <button onclick="toggleFilePub(${idx})" class="px-2.5 py-1.5 rounded-lg border border-[#3E2E78] font-bold ${f.is_public ? 'text-emerald-300' : 'text-[#FF24A6]'}">${f.is_public ? "Pub" : "Priv"}</button>
+                      <button onclick="delFile(${idx})" class="px-2.5 py-1.5 rounded-lg bg-red-500/20 text-red-300 font-bold">Del</button>
                     </div>
                   </div>`;
                 }).join("")}
@@ -875,7 +1039,7 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
           tabBody = `
           <div class="grid lg:grid-cols-2 gap-6">
             <div class="neon-card rounded-2xl p-6 space-y-5">
-              <h2 class="font-bold text-white">API Credentials &amp; Security</h2>
+              <h2 class="font-bold text-white">API Credentials &amp; Access Rules</h2>
               <div>
                 <label class="text-xs text-slate-400">Project API Key (x-api-key)</label>
                 <div class="flex gap-2 mt-1">
@@ -888,25 +1052,19 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
                 <button onclick="regenKey()" class="px-4 py-2 rounded-xl text-xs font-bold border border-[#FF24A6] text-[#FF24A6]">Regenerate Key</button>
                 <button onclick="toggleDbPublic()" class="px-4 py-2 rounded-xl text-xs font-bold border border-[#00E5FF] text-[#00E5FF]">DB Rule: ${p.db_public_read ? "Public Read + Key Write" : "API Key Only"}</button>
               </div>
-              <div class="pt-4 border-t border-[#3E2E78]/60">
-                <button onclick="delProject()" class="px-4 py-2 rounded-xl text-xs font-bold bg-red-500/20 border border-red-500/50 text-red-300">Delete Project Permanently</button>
-              </div>
             </div>
 
             <div class="neon-card rounded-2xl p-6 space-y-4">
-              <h2 class="font-bold text-white">Storage Channel Mode</h2>
-              <div class="grid grid-cols-2 gap-2">
-                <button onclick="state.byoMode='shared';render()" class="p-3 rounded-xl text-xs font-bold border text-left ${state.byoMode === 'shared' ? 'border-[#00E5FF] bg-[#00E5FF]/15 text-[#00E5FF]' : 'border-[#3E2E78]'}">Master Shared Cloud<div class="text-[10px] font-normal opacity-80">Free default channel</div></button>
-                <button onclick="state.byoMode='custom';render()" class="p-3 rounded-xl text-xs font-bold border text-left ${state.byoMode === 'custom' ? 'border-[#FF24A6] bg-[#FF24A6]/15 text-[#FF24A6]' : 'border-[#3E2E78]'}">BYO Telegram Channel<div class="text-[10px] font-normal opacity-80">AES-256 encrypted</div></button>
+              <h2 class="font-bold text-white">Project Storage &amp; Management</h2>
+              <div class="bg-[#070512] border border-[#3E2E78] rounded-xl p-4 space-y-1.5 text-xs">
+                <div class="flex justify-between"><span class="text-slate-400">Storage Tier:</span><span class="font-bold ${p.is_unlimited ? 'text-[#FF24A6]' : 'text-[#00E5FF]'}">${p.is_unlimited ? "UNLIMITED VAULT" : fmtBytes(p.storage_limit_bytes) + " QUOTA"}</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Used Vault Space:</span><span class="font-bold text-white">${fmtBytes(p.used_bytes)}</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Database Size:</span><span class="font-bold text-white">${fmtBytes(p.db_used_bytes)}</span></div>
               </div>
-              ${state.byoMode === "custom" ? `
-                <div class="space-y-2.5">
-                  <input id="byoTokInp" placeholder="${p.has_custom_tg ? 'Leave blank to keep saved token' : 'Bot Token (123456:ABC...)'}" class="w-full px-3 py-2 rounded-xl bg-[#070512] border border-[#3E2E78] text-xs font-mono"/>
-                  <input id="byoChatInp" value="${esc(state.byoChat)}" placeholder="Private Channel ID (-100xxxxxxxxxx)" class="w-full px-3 py-2 rounded-xl bg-[#070512] border border-[#3E2E78] text-xs font-mono"/>
-                  <button onclick="testByoTg()" class="px-3.5 py-2 rounded-xl text-xs border border-[#00E5FF] text-[#00E5FF] font-bold">Test Connection</button>
-                  ${state.byoStatus ? `<div class="text-xs text-cyan-300">${esc(state.byoStatus)}</div>` : ""}
-                </div>` : ""}
-              <button onclick="saveStorageSettings()" class="w-full py-2.5 rounded-xl text-sm btn-pink">Save Storage Settings</button>
+              <div class="flex flex-wrap gap-2 pt-2">
+                <button onclick="renameProject()" class="px-4 py-2 rounded-xl text-xs font-bold border border-[#00E5FF] text-[#00E5FF]">Rename Project</button>
+                <button onclick="delProject()" class="px-4 py-2 rounded-xl text-xs font-bold bg-red-500/20 border border-red-500/50 text-red-300">Delete Project Permanently</button>
+              </div>
             </div>
           </div>`;
         }
@@ -930,7 +1088,7 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
         if (state.tab === "logs") {
           tabBody = `
           <div class="neon-card rounded-2xl p-5 overflow-x-auto">
-            <h2 class="font-bold text-white mb-4">Recent API Logs</h2>
+            <h2 class="font-bold text-white mb-4">Recent API Activity</h2>
             <table class="w-full text-xs text-left">
               <thead class="text-slate-400 border-b border-[#3E2E78]"><tr><th class="py-2 pr-4">Action</th><th class="py-2 pr-4">Size</th><th class="py-2 pr-4">Status</th><th class="py-2">Time</th></tr></thead>
               <tbody class="divide-y divide-[#3E2E78]/40">
@@ -947,11 +1105,11 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
               <button onclick="go('dashboard')" class="px-3 py-2 rounded-xl border border-[#3E2E78] hover:border-[#00E5FF] text-xs font-bold">&larr; Back</button>
               <div>
                 <h1 class="text-xl font-black text-white">${esc(p.name)}</h1>
-                <div class="text-xs font-mono text-slate-400">${esc(p.id)} • ${fmtBytes(p.used_bytes)} / ${fmtBytes(p.storage_limit_bytes)}</div>
+                <div class="text-xs font-mono text-slate-400">${esc(p.id)} • ${fmtBytes(p.used_bytes)} / ${p.is_unlimited ? "UNLIMITED" : fmtBytes(p.storage_limit_bytes)}</div>
               </div>
             </div>
             <div class="flex flex-wrap gap-2">
-              ${[["database", "JSON DB"], ["storage", "TeleCloud Files"], ["keys", "API Keys & TG"], ["sdk", "SDK Code"], ["logs", "Logs"]].map(([id, lbl]) => `
+              ${[["database", "JSON DB"], ["storage", "Vault Files"], ["keys", "API Keys"], ["sdk", "SDK Code"], ["logs", "Logs"]].map(([id, lbl]) => `
                 <button onclick="switchTab('${id}')" class="px-3.5 py-2 rounded-xl text-xs font-bold ${state.tab === id ? 'bg-[#00E5FF] text-[#070512] glow-cyan' : 'neon-card text-slate-300'}">${lbl}</button>
               `).join("")}
             </div>
@@ -960,60 +1118,186 @@ GET  ${esc(ORIGIN)}/api/v1/file/fil_98a7b6  -> Streams safely from Telegram</pre
         </main>`;
       }
 
+      // ==================== 5. SUPER ADMIN PANEL ====================
       if (state.view === "admin" && state.user?.is_admin && state.adminData) {
         const ad = state.adminData;
+        const st = ad.stats || {};
+        const q = state.adminSearch.trim().toLowerCase();
+        const filteredDevs = (ad.developers || []).filter((d) =>
+          !q || String(d.name).toLowerCase().includes(q) || String(d.email).toLowerCase().includes(q)
+        );
+        const filteredProjs = (ad.projects || []).filter((p) =>
+          !q || String(p.name).toLowerCase().includes(q) || String(p.dev_email).toLowerCase().includes(q)
+        );
+
         main = `
         <main class="max-w-7xl mx-auto px-4 py-8 space-y-6">
           <div class="flex flex-wrap justify-between items-center gap-4">
             <div>
-              <h1 class="text-2xl font-black text-white">Super Admin Control Center</h1>
-              <p class="text-xs text-slate-400">Active Telegram Bots: ${ad.bot_pool_count} • Total Developers: ${ad.developers.length}</p>
+              <h1 class="text-2xl font-black text-white">KURMURYA Super Admin Control</h1>
+              <p class="text-xs text-slate-400">Active Vault Nodes: ${st.active_vault_nodes || 0} • Full User, Quota &amp; System Authority</p>
             </div>
-            <button onclick="toggleMaintenance()" class="px-4 py-2.5 rounded-xl text-xs font-bold ${ad.maintenance ? 'bg-red-500 text-white' : 'border border-[#00E5FF] text-[#00E5FF]'}">
-              Maintenance Mode: ${ad.maintenance ? "ON" : "OFF"}
-            </button>
-          </div>
-          <div class="grid md:grid-cols-2 gap-6">
-            <div class="neon-card rounded-2xl p-5 space-y-3">
-              <h2 class="font-bold text-white">Registered Developers (${ad.developers.length})</h2>
-              <div class="space-y-2 max-h-96 overflow-y-auto">
-                ${ad.developers.map((d) => `
-                  <div class="flex justify-between items-center bg-[#070512] p-3 rounded-xl border border-[#3E2E78]/60 text-xs">
-                    <div><div class="font-bold text-white">${esc(d.name)}</div><div class="text-slate-400">${esc(d.email)}</div></div>
-                    <button onclick="banUser('${esc(d.id)}',${d.is_banned === 1})" class="px-3 py-1.5 rounded-lg font-bold ${d.is_banned ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'}">${d.is_banned ? "Unban" : "Ban"}</button>
-                  </div>`).join("")}
-              </div>
-            </div>
-            <div class="neon-card rounded-2xl p-5 space-y-3">
-              <h2 class="font-bold text-white">All Projects (${ad.projects.length})</h2>
-              <div class="space-y-2 max-h-96 overflow-y-auto">
-                ${ad.projects.map((p) => `
-                  <div class="flex justify-between items-center gap-2 bg-[#070512] p-3 rounded-xl border border-[#3E2E78]/60 text-xs">
-                    <div class="min-w-0">
-                      <div class="font-bold text-white truncate">${esc(p.name)}</div>
-                      <div class="text-slate-400 truncate">${esc(p.dev_email)} • ${fmtBytes(p.used_bytes)} / ${fmtBytes(p.storage_limit_bytes)}</div>
-                    </div>
-                    <div class="flex gap-1.5 shrink-0">
-                      <button onclick="setProjQuota('${esc(p.id)}')" class="px-2.5 py-1 rounded border border-[#00E5FF]/50 text-[#00E5FF]">Quota</button>
-                      <button onclick="toggleProjActive('${esc(p.id)}',${p.is_active === 1})" class="px-2.5 py-1 rounded font-bold ${p.is_active ? 'bg-red-500/20 text-red-300' : 'bg-emerald-500/20 text-emerald-300'}">${p.is_active ? "Suspend" : "Activate"}</button>
-                    </div>
-                  </div>`).join("")}
-              </div>
+            <div class="flex gap-2">
+              <button onclick="loadAdmin()" class="px-3.5 py-2 rounded-xl text-xs font-bold border border-[#3E2E78] hover:border-[#00E5FF]">Refresh</button>
+              <button onclick="toggleMaintenance()" class="px-4 py-2 rounded-xl text-xs font-bold ${ad.maintenance ? 'bg-red-500 text-white' : 'border border-[#00E5FF] text-[#00E5FF]'}">
+                Maintenance: ${ad.maintenance ? "ON" : "OFF"}
+              </button>
             </div>
           </div>
+
+          <!-- Top Platform Stats -->
+          <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+            ${[
+              ["Total Users", st.total_users || 0, "text-[#00E5FF]"],
+              ["Total Projects", st.total_projects || 0, "text-[#FF24A6]"],
+              ["Vault Files", st.total_files || 0, "text-purple-400"],
+              ["Total Storage", fmtBytes(st.total_storage_bytes || 0), "text-emerald-400"],
+              ["JSON Nodes", st.total_db_nodes || 0, "text-amber-300"]
+            ].map(([lbl, val, col]) => `
+              <div class="neon-card rounded-2xl p-4">
+                <div class="text-[11px] text-slate-400 uppercase font-bold">${lbl}</div>
+                <div class="text-xl font-black ${col} mt-1">${val}</div>
+              </div>
+            `).join("")}
+          </div>
+
+          <!-- Global Announcement Notice -->
+          <form onsubmit="saveGlobalNotice(event)" class="neon-card rounded-2xl p-4 flex flex-wrap gap-3 items-center">
+            <input name="notice" value="${esc(ad.global_notice || "")}" placeholder="Broadcast a Global Notice Banner to all users (leave blank to hide)..." class="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl bg-[#070512] border border-[#3E2E78] text-xs outline-none focus:border-[#00E5FF]"/>
+            <button class="px-4 py-2 rounded-xl text-xs btn-cyan">Save Notice</button>
+          </form>
+
+          <!-- Admin Sub-Tabs + Search -->
+          <div class="flex flex-wrap justify-between items-center gap-3">
+            <div class="flex gap-2">
+              ${[["users", "Users & Google Profiles"], ["projects", "Projects (Unlimited / Limit)"], ["logs", "Live Logs"]].map(([id, lbl]) => `
+                <button onclick="state.adminTab='${id}';render()" class="px-4 py-2 rounded-xl text-xs font-bold ${state.adminTab === id ? 'bg-[#FF24A6] text-white glow-pink' : 'neon-card text-slate-300'}">${lbl}</button>
+              `).join("")}
+            </div>
+            <input value="${esc(state.adminSearch)}" oninput="state.adminSearch=this.value;render()" placeholder="Search user, gmail or project..." class="w-full sm:w-64 px-3.5 py-2 rounded-xl bg-[#130D2B] border border-[#3E2E78] text-xs outline-none"/>
+          </div>
+
+          <!-- ADMIN TAB 1: GOOGLE USER DIRECTORY (Photo, Name, Gmail, Birthday, Gender, Plan, Ban) -->
+          ${state.adminTab === "users" ? `
+          <div class="neon-card rounded-2xl p-4 overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-[#3E2E78] uppercase text-[10px]">
+                <tr>
+                  <th class="py-2.5 pr-4">User &amp; Gmail</th>
+                  <th class="py-2.5 pr-4">Birthday</th>
+                  <th class="py-2.5 pr-4">Gender</th>
+                  <th class="py-2.5 pr-4">Login</th>
+                  <th class="py-2.5 pr-4">Plan</th>
+                  <th class="py-2.5 pr-4">Joined</th>
+                  <th class="py-2.5 text-right">Controls</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#3E2E78]/40">
+                ${filteredDevs.map((d) => `
+                  <tr>
+                    <td class="py-3 pr-4">
+                      <div class="flex items-center gap-2.5">
+                        ${d.avatar_url
+                          ? `<img src="${esc(d.avatar_url)}" class="w-8 h-8 rounded-full border border-[#00E5FF] object-cover shrink-0"/>`
+                          : `<div class="w-8 h-8 rounded-full bg-[#070512] border border-[#3E2E78] flex items-center justify-center font-bold text-[#00E5FF] shrink-0">${esc((d.name || "U")[0].toUpperCase())}</div>`}
+                        <div>
+                          <div class="font-bold text-white">${esc(d.name)}</div>
+                          <div class="text-[11px] text-slate-400">${esc(d.email)}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td class="py-3 pr-4 font-mono text-cyan-300">${esc(d.birthday || "-")}</td>
+                    <td class="py-3 pr-4 text-slate-300">${esc(d.gender || "-")}</td>
+                    <td class="py-3 pr-4">
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${d.auth_provider === 'google' ? 'bg-blue-500/20 text-blue-300' : 'bg-slate-700/60 text-slate-300'}">${esc(d.auth_provider || "email")}</span>
+                    </td>
+                    <td class="py-3 pr-4">
+                      <select onchange="updateUserPlan('${esc(d.id)}', this.value)" class="px-2 py-1 rounded-lg bg-[#070512] border border-[#3E2E78] text-xs font-bold text-[#00E5FF]">
+                        ${["free", "pro", "vip", "unlimited"].map((pl) => `<option value="${pl}" ${d.plan === pl ? "selected" : ""}>${pl.toUpperCase()}</option>`).join("")}
+                      </select>
+                    </td>
+                    <td class="py-3 pr-4 text-slate-400">${fmtDate(d.created_at)}</td>
+                    <td class="py-3 text-right">
+                      <button onclick="banUser('${esc(d.id)}',${Number(d.is_banned) === 1})" class="px-3 py-1.5 rounded-lg font-bold ${Number(d.is_banned) === 1 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'}">
+                        ${Number(d.is_banned) === 1 ? "Unban" : "Ban"}
+                      </button>
+                    </td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>` : ""}
+
+          <!-- ADMIN TAB 2: PROJECTS UNLIMITED / LIMITED STORAGE CONTROL -->
+          ${state.adminTab === "projects" ? `
+          <div class="neon-card rounded-2xl p-4 overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-[#3E2E78] uppercase text-[10px]">
+                <tr>
+                  <th class="py-2.5 pr-4">Project &amp; Owner</th>
+                  <th class="py-2.5 pr-4">Used / Quota</th>
+                  <th class="py-2.5 pr-4">Files &amp; DB</th>
+                  <th class="py-2.5 text-right">Unlimited / Limit / Status</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-[#3E2E78]/40">
+                ${filteredProjs.map((p) => {
+                  const isUnl = Number(p.storage_limit_bytes) < 0;
+                  return `
+                  <tr>
+                    <td class="py-3 pr-4">
+                      <div class="font-bold text-white">${esc(p.name)}</div>
+                      <div class="text-[11px] text-slate-400">${esc(p.dev_email)} • <span class="font-mono">${esc(p.id)}</span></div>
+                    </td>
+                    <td class="py-3 pr-4">
+                      <span class="font-bold text-white">${fmtBytes(p.used_bytes)}</span> /
+                      <span class="font-bold ${isUnl ? 'text-[#FF24A6]' : 'text-[#00E5FF]'}">${isUnl ? "UNLIMITED" : fmtBytes(p.storage_limit_bytes)}</span>
+                    </td>
+                    <td class="py-3 pr-4 text-slate-300">${p.file_count} files • ${p.db_keys} nodes</td>
+                    <td class="py-3 text-right">
+                      <div class="inline-flex flex-wrap gap-1.5 justify-end">
+                        <button onclick="setProjUnlimited('${esc(p.id)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-[#FF24A6]/20 border border-[#FF24A6] text-[#FF24A6]">Unlimited</button>
+                        <button onclick="setProjLimit('${esc(p.id)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-[#00E5FF] text-[#00E5FF]">Set GB</button>
+                        <button onclick="toggleProjActive('${esc(p.id)}',${Number(p.is_active) === 1})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${Number(p.is_active) === 1 ? 'bg-red-500/20 text-red-300' : 'bg-emerald-500/20 text-emerald-300'}">${Number(p.is_active) === 1 ? "Suspend" : "Activate"}</button>
+                      </div>
+                    </td>
+                  </tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>` : ""}
+
+          <!-- ADMIN TAB 3: GLOBAL API LOGS -->
+          ${state.adminTab === "logs" ? `
+          <div class="neon-card rounded-2xl p-4 overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="text-slate-400 border-b border-[#3E2E78] uppercase text-[10px]">
+                <tr><th class="py-2 pr-4">Project</th><th class="py-2 pr-4">Action</th><th class="py-2 pr-4">Bytes</th><th class="py-2 pr-4">Status</th><th class="py-2">Time</th></tr>
+              </thead>
+              <tbody class="divide-y divide-[#3E2E78]/40">
+                ${(ad.logs || []).map((l) => `
+                  <tr>
+                    <td class="py-2.5 pr-4 font-bold text-white">${esc(l.project_name || l.project_id)}</td>
+                    <td class="py-2.5 pr-4 font-mono text-[#00E5FF]">${esc(l.action)}</td>
+                    <td class="py-2.5 pr-4">${fmtBytes(l.bytes)}</td>
+                    <td class="py-2.5 pr-4 text-emerald-400">${l.status_code}</td>
+                    <td class="py-2.5 text-slate-400">${new Date(l.created_at).toLocaleString()}</td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>` : ""}
         </main>`;
       }
 
       const previewModal = state.previewFile ? `
-        <div onclick="state.previewFile=null;render()" class="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+        <div onclick="state.previewFile=null;render()" class="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
           <div onclick="event.stopPropagation()" class="neon-card max-w-3xl w-full rounded-2xl p-4 space-y-3">
-            <div class="flex justify-between items-center">
+            <div class="flex justify-between items-center gap-2">
               <span class="text-sm font-bold text-white truncate">${esc(state.previewFile.file_name)}</span>
-              <button onclick="state.previewFile=null;render()" class="px-3 py-1 rounded-lg bg-[#070512] text-xs font-bold">Close</button>
+              <button onclick="state.previewFile=null;render()" class="px-3 py-1 rounded-lg bg-[#070512] border border-[#3E2E78] text-xs font-bold">Close</button>
             </div>
             ${state.previewFile.mime_type.startsWith("image/")
-              ? `<img src="${esc(state.previewFile.url)}?key=${esc(state.activeProj?.api_key || '')}" class="max-h-[70vh] mx-auto rounded-xl object-contain"/>`
-              : `<video src="${esc(state.previewFile.url)}?key=${esc(state.activeProj?.api_key || '')}" controls class="max-h-[70vh] w-full rounded-xl"></video>`}
+              ? `<img src="${esc(state.previewFile.url)}?key=${esc(state.activeProj?.api_key || "")}" class="max-h-[70vh] mx-auto rounded-xl object-contain"/>`
+              : `<video src="${esc(state.previewFile.url)}?key=${esc(state.activeProj?.api_key || "")}" controls class="max-h-[70vh] w-full rounded-xl"></video>`}
           </div>
         </div>` : "";
 
